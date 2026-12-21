@@ -52,7 +52,7 @@
   },
   "homepage": "https://github.com/minori0721/api-enhanced",
   "engines": {
-    "node": ">=12"
+    "node": "24.x"
   },
   "lint-staged": {
     "*.js": [

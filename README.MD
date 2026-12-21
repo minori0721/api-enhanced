@@ -4,7 +4,7 @@
 
 ## 本地运行
 
-使用 Node.js 22 或 24 和 pnpm 9。
+使用 Node.js 24.x 和 pnpm 9。CI 额外验证 Node.js 22 和 26 的兼容性。
 
 ```sh
 git clone https://github.com/minori0721/api-enhanced.git
@@ -17,7 +17,7 @@ pnpm start
 
 ## 部署
 
-Vercel 使用本仓库的 [vercel.json](vercel.json) 和 index.js。Docker 从当前检出构建：
+Vercel 使用 [vercel.json](vercel.json) 和 [api/handler.js](api/handler.js)，静态资源由 `public/` 提供，其余请求转交 Express。生产 Node.js 主版本由 `package.json` 的 `engines.node` 固定。Docker 从当前检出构建：
 
 ```sh
 docker build -t aurora-api .

@@ -20,6 +20,13 @@ describe('Aurora offline contracts', () => {
     }
   })
 
+  it('validates multi-block zstd frames', () => {
+    const payload = Buffer.from('abcd'.repeat(50000))
+    const frame = zstd.compress(payload)
+    assert.deepStrictEqual(zstd.decompress(frame), payload)
+    assert.throws(() => zstd.decompress(frame.subarray(0, -1)))
+  })
+
   it('keeps providers lazy and rejects unknown names offline', async () => {
     const { matchID } = require('./vendor/unblockmusic-utils/src/match')
     const unm = require.resolve('./vendor/unblockmusic-utils/modules/unm')
@@ -104,6 +111,45 @@ describe('Aurora offline contracts', () => {
 })
 
 describe('methods in server.js', () => {
+  it('shares Vercel initialization across requests and retries failed startup', async () => {
+    const init = require('./generateConfig')
+    const config = require.cache[require.resolve('./generateConfig')]
+    const entry = require.resolve('./api/handler')
+    let starts = 0
+    const server = require('http').createServer()
+    try {
+      config.exports = async () => {
+        if (++starts === 1) throw new Error('offline startup failure')
+      }
+      const handler = require(entry)
+      await assert.rejects(handler(), /offline startup failure/)
+      server.on('request', handler)
+      await new Promise((resolve, reject) => {
+        server.once('error', reject)
+        server.listen(0, '127.0.0.1', resolve)
+      })
+      const url = 'http://127.0.0.1:' + server.address().port + '/inner/version'
+      const [get, post, options] = await Promise.all([
+        fetch(url + '?test=1'),
+        fetch(url, { method: 'POST' }),
+        fetch(url, { method: 'OPTIONS' }),
+      ])
+      assert.strictEqual(starts, 2)
+      for (const res of [get, post]) {
+        assert.strictEqual(res.status, 200)
+        assert.strictEqual(
+          (await res.json()).data.version,
+          require('./package.json').version,
+        )
+      }
+      assert.strictEqual(options.status, 204)
+    } finally {
+      config.exports = init
+      delete require.cache[entry]
+      server.close()
+    }
+  })
+
   it('has serveNcmApi', () => {
     assert.strictEqual(typeof main.serveNcmApi, 'function')
   })
