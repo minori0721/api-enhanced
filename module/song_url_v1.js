@@ -8,9 +8,7 @@ const logger = require('../util/logger.js')
 const createOption = require('../util/option.js')
 const { cookieToJson } = require('../util/index.js')
 module.exports = async (query, request) => {
-  const {
-    matchID,
-  } = require('@neteasecloudmusicapienhanced/unblockmusic-utils')
+  const { matchID } = require('../vendor/unblockmusic-utils/src/match')
   require('dotenv').config()
   const data = {
     ids: '[' + query.id + ']',

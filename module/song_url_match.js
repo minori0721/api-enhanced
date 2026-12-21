@@ -6,9 +6,7 @@ const logger = require('../util/logger.js')
 
 module.exports = async (query, request) => {
   try {
-    const {
-      matchID,
-    } = require('@neteasecloudmusicapienhanced/unblockmusic-utils')
+    const { matchID } = require('../vendor/unblockmusic-utils/src/match')
     const result = await matchID(query.id, query.source)
     const proxy = process.env.PROXY_URL
     logger.info('开始解灰', query.id, result)

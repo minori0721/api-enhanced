@@ -80,7 +80,7 @@ module.exports = defineConfig([
       ],
     },
   },
-  globalIgnores(['**/public/']),
+  globalIgnores(['**/public/', 'vendor/unblockmusic-utils/']),
   {
     files: ['**/*.ts'],
     languageOptions: {

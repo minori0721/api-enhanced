@@ -17,7 +17,7 @@
   },
   "bin": "./app.js",
   "pkg": {
-    "scripts": "module/*.js",
+    "scripts": ["module/*.js", "vendor/unblockmusic-utils/modules/*.js"],
     "assets": [
       "node_modules/axios",
       "node_modules/express",
@@ -45,12 +45,12 @@
   "types": "./interface.d.ts",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/NeteaseCloudMusicApiEnhanced/api-enhanced.git"
+    "url": "git+https://github.com/minori0721/api-enhanced.git"
   },
   "bugs": {
-    "url": "https://github.com/NeteaseCloudMusicApiEnhanced/api-enhanced/issues"
+    "url": "https://github.com/minori0721/api-enhanced/issues"
   },
-  "homepage": "https://neteasecloudmusicapienhanced.js.org/",
+  "homepage": "https://github.com/minori0721/api-enhanced",
   "engines": {
     "node": ">=12"
   },
@@ -63,6 +63,7 @@
   "author": "MoeFurina",
   "license": "MIT",
   "files": [
+    "vendor/unblockmusic-utils",
     "module",
     "util",
     "plugins",
@@ -75,7 +76,7 @@
     "data"
   ],
   "dependencies": {
-    "@neteasecloudmusicapienhanced/unblockmusic-utils": "^0.4.5",
+    "@unblockneteasemusic/server": "0.28.0",
     "axios": "^1.20.0",
     "crypto-js": "^4.2.0",
     "dotenv": "^17.4.2",
@@ -85,7 +86,7 @@
     "gzip": "^0.1.0",
     "jsdom": "^24.1.3",
     "music-metadata": "^11.16.1",
-    "node-forge": "^1.4.0",
+    "node-forge": "^1.4.4",
     "pac-proxy-agent": "^7.2.0",
     "qrcode": "^1.5.4",
     "safe-decode-uri-component": "^1.2.1",
