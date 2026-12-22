@@ -19,7 +19,7 @@ const loadNeapiKey = () => {
         decryptKey: Buffer.from(stored.decryptKey, 'base64'),
       }
     } catch (error) {
-      console.log('[ERR]', error)
+      console.warn('Failed to read API configuration cache')
     }
   }
   return neapi_key

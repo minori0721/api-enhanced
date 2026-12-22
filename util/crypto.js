@@ -113,7 +113,7 @@ const eapiResDecrypt = (encryptedParams, aeapi = false) => {
       return JSON.parse(decrypted.toString(CryptoJS.enc.Utf8))
     }
   } catch (error) {
-    console.log(`eapiResDecrypt error:`, error)
+    console.warn('Failed to decode upstream response')
     return null
   }
 }

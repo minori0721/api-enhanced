@@ -3,6 +3,47 @@ const main = require('./main')
 const zstd = require('./util/zstd')
 
 describe('Aurora offline contracts', () => {
+  it('chooses deployment budgets with explicit overrides and bounded inputs', () => {
+    const { runtimePolicy } = require('./util/runtime-policy')
+    const defaults = runtimePolicy({})
+    const cloud = runtimePolicy({ VERCEL: '1' })
+    assert.strictEqual(defaults.matches, 1024)
+    assert.strictEqual(defaults.perSource, 96)
+    assert.strictEqual(cloud.matches, 512)
+    assert.strictEqual(cloud.perSource, 64)
+    assert.strictEqual(cloud.cacheBytes, 32 * 1024 * 1024)
+    const custom = runtimePolicy({
+      VERCEL: '1',
+      API_PROFILE: 'standard',
+      API_CACHE_MIB: '8',
+      API_SOURCE_LIMIT: '12',
+    })
+    assert.strictEqual(custom.matches, defaults.matches)
+    assert.strictEqual(custom.cacheBytes, 8 * 1024 * 1024)
+    assert.strictEqual(custom.perSource, 12)
+    assert.throws(() => runtimePolicy({ API_PROFILE: 'bad' }))
+    assert.throws(() => runtimePolicy({ API_MATCH_LIMIT: '-1' }))
+  })
+
+  it('bounds the LRU by bytes and entries and expires even before timers run', () => {
+    const MemoryCache = require('./util/memory-cache')
+    const cache = new MemoryCache({ maxBytes: 10, maxEntries: 2 })
+    cache.add('a', 1, 60000, null, 4)
+    cache.add('b', 2, 60000, null, 3)
+    assert.strictEqual(cache.getValue('a'), 1)
+    cache.add('c', 3, 60000, null, 2)
+    assert.strictEqual(cache.has('b'), false)
+    cache.add('c', 4, 60000, null, 9)
+    assert.strictEqual(cache.has('a'), false)
+    assert.strictEqual(cache.bytes, 9)
+    let expired = 0
+    cache.add('c', 5, 0, () => expired++, 2)
+    assert.strictEqual(cache.getValue('c'), undefined)
+    assert.strictEqual(expired, 1)
+    assert.strictEqual(cache.size, 0)
+    assert.strictEqual(cache.bytes, 0)
+  })
+
   it('reads complete and flushed zstd frames, rejects incomplete blocks', () => {
     const frame = Buffer.from('28b52ffd005028000068656c6c6f010000', 'hex')
     assert.strictEqual(zstd.decompress(frame).toString(), 'hello')
@@ -74,7 +115,7 @@ describe('Aurora offline contracts', () => {
 
   it('preserves like, playlist and cloud parameters without writes', async () => {
     const request = (path, data) => data
-    for (const like of ['true', 'false']) {
+    for (const like of ['true', 'false', true, false, 1, 0, '0']) {
       const data = require('./module/song_like')(
         { id: 7, uid: 3, like },
         request,
@@ -82,7 +123,7 @@ describe('Aurora offline contracts', () => {
       assert.deepStrictEqual(data, {
         trackId: 7,
         userid: 3,
-        like: like === 'true',
+        like: ['true', true, 1].includes(like),
       })
     }
     const playlist = await require('./module/playlist_tracks')(
@@ -100,6 +141,19 @@ describe('Aurora offline contracts', () => {
     })
   })
 
+  it('never replays an uncertain playlist edit', async () => {
+    const calls = []
+    const result = await require('./module/playlist_tracks')(
+      { op: 'add', pid: 3, tracks: '7,8' },
+      async (_, data) => {
+        calls.push(JSON.parse(data.trackIds))
+        throw { status: 512, body: { code: 512 } }
+      },
+    )
+    assert.deepStrictEqual(calls, [['7', '8']])
+    assert.strictEqual(result.body.code, 512)
+  })
+
   it('keeps normal playback on the original request path', async () => {
     const body = await require('./module/song_url_v1')(
       { id: 7, level: 'standard' },
@@ -108,10 +162,209 @@ describe('Aurora offline contracts', () => {
     assert.strictEqual(body.ids, '[7]')
     assert.strictEqual(body.level, 'standard')
   })
+
+  it('cools transient failures, not misses, and admits one recovery probe', async () => {
+    const { createGuard } = require('./vendor/unblockmusic-utils/src/guard')
+    let now = 0
+    const guard = createGuard({ limit: 2, now: () => now, cooldown: 100 })
+    const run = (fn) => guard(fn, 1000, now + 2000)
+    const down = async () => {
+      throw { response: { status: 503 } }
+    }
+    for (let i = 0; i < 5; i++) {
+      assert.strictEqual((await run(async () => null)).reason, 'no_match')
+    }
+    for (let i = 0; i < 3; i++) await run(down)
+    assert.strictEqual((await run(down)).reason, 'circuit_open')
+    now += 101
+    let finish
+    const probe = run(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve
+        }),
+    )
+    assert.strictEqual((await run(down)).reason, 'circuit_open')
+    finish('ok')
+    assert.strictEqual((await probe).url, 'ok')
+    assert.strictEqual((await run(async () => 'next')).url, 'next')
+  })
+
+  it('aborts slow requests without recycling a still occupied slot', async () => {
+    const { createGuard } = require('./vendor/unblockmusic-utils/src/guard')
+    const guard = createGuard({ limit: 1, maxQueue: 1 })
+    const deadline = Date.now() + 3000
+    let signal, finish
+    const slow = guard(
+      (s) =>
+        new Promise((resolve) => {
+          signal = s
+          finish = resolve
+        }),
+      15,
+      deadline,
+    )
+    const next = guard(async () => 'next', 1000, deadline)
+    assert.strictEqual((await slow).reason, 'timeout')
+    assert.strictEqual(signal.aborted, true)
+    assert.strictEqual(
+      (await guard(async () => 'overflow', 100, deadline)).reason,
+      'busy',
+    )
+    finish('late')
+    assert.strictEqual((await next).url, 'next')
+  })
+
+  it('cancels pending work and does not count a batch deadline as a source outage', async () => {
+    const { createGuard } = require('./vendor/unblockmusic-utils/src/guard')
+    const guard = createGuard({ limit: 1 })
+    const untilAbort = (signal) =>
+      new Promise((resolve) => {
+        signal.addEventListener('abort', () => resolve(null), { once: true })
+      })
+    const controller = new AbortController()
+    const pending = guard(
+      untilAbort,
+      2000,
+      Date.now() + 5000,
+      controller.signal,
+    )
+    let started = false
+    const queued = guard(
+      () => {
+        started = true
+      },
+      2000,
+      Date.now() + 5000,
+      controller.signal,
+    )
+    controller.abort()
+    assert.strictEqual((await pending).reason, 'cancelled')
+    assert.strictEqual((await queued).reason, 'cancelled')
+    assert.strictEqual(started, false)
+    for (let i = 0; i < 3; i++) {
+      const result = await guard(untilAbort, 5000, Date.now() + 25)
+      assert.strictEqual(result.reason, 'deadline')
+    }
+    assert.strictEqual(
+      (await guard(async () => 'ok', 500, Date.now() + 2000)).url,
+      'ok',
+    )
+  })
+
+  it('keeps legacy responses and tries each batched source at most once', async () => {
+    const match = require('./module/song_url_match')
+    const providers = require('./vendor/unblockmusic-utils/src/providers')
+    const calls = [],
+      saved = new Map()
+    try {
+      for (const name of Object.keys(providers)) {
+        const mod = require('./vendor/unblockmusic-utils/modules/' + name)
+        saved.set(mod, [name, mod[name]])
+        mod[name] = async () => {
+          calls.push(name)
+          return null
+        }
+      }
+      const query = { id: 7, source: 'msls' }
+      const legacy = await match(query)
+      assert.strictEqual(legacy.status, 500)
+      assert.deepStrictEqual(calls.splice(0), ['msls'])
+      const batch = await match({ ...query, cascade: 'oi,msls,constructor,oi' })
+      assert.strictEqual(batch.body.complete, true)
+      assert.deepStrictEqual(calls.slice(0, 2), ['msls', 'oi'])
+      assert.deepStrictEqual(
+        calls.slice().sort(),
+        Object.keys(providers).sort(),
+      )
+      calls.length = 0
+      await match({ id: 7, skip: 'msls,oi' })
+      assert.ok(!calls.includes('oi') && !calls.includes('msls'))
+      require('./vendor/unblockmusic-utils/modules/msls').msls = async () => {
+        throw Object.assign(new Error('synthetic'), {
+          response: { status: 503 },
+        })
+      }
+      const failure = await match(query)
+      assert.strictEqual(failure.status, 500)
+      assert.strictEqual(failure.body.reason, 'unavailable')
+      assert.strictEqual(failure.body.msg, 'Source unavailable')
+    } finally {
+      for (const [mod, [name, original]] of saved) mod[name] = original
+    }
+  })
 })
 
 describe('methods in server.js', () => {
+  it('coalesces public reads without reusing CORS or Set-Cookie across callers', async () => {
+    let calls = 0
+    const app = await main.constructServer([
+      {
+        route: '/song/detail',
+        module: async ({ ids }) => {
+          const id = ++calls
+          await new Promise((resolve) => setTimeout(resolve, 20))
+          return {
+            status: 200,
+            body: { code: 200, id },
+            cookie: ids === '2' ? ['demo=' + id] : [],
+          }
+        },
+      },
+    ])
+    const server = app.listen(0, '127.0.0.1')
+    await require('events').once(server, 'listening')
+    try {
+      const url =
+        'http://127.0.0.1:' + server.address().port + '/song/detail?ids='
+      const pair = (ids) =>
+        Promise.all(
+          ['https://a.invalid', 'https://b.invalid'].map(async (origin) => {
+            const res = await fetch(url + ids, { headers: { origin } })
+            assert.strictEqual(
+              res.headers.get('access-control-allow-origin'),
+              origin,
+            )
+            return (await res.json()).id
+          }),
+        )
+      assert.deepStrictEqual(await pair('1'), [1, 1])
+      const [a, b] = await pair('2')
+      assert.notStrictEqual(a, b)
+    } finally {
+      server.close()
+    }
+  })
+
+  it('isolates account POSTs even when the URL is identical', async () => {
+    const app = await main.constructServer([
+      {
+        route: '/user/playlist',
+        module: async ({ uid }) => ({ status: 200, body: { code: 200, uid } }),
+      },
+    ])
+    const server = app.listen(0, '127.0.0.1')
+    await require('events').once(server, 'listening')
+    try {
+      for (const uid of [1, 2]) {
+        const res = await fetch(
+          'http://127.0.0.1:' + server.address().port + '/user/playlist',
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ uid }),
+          },
+        )
+        assert.strictEqual((await res.json()).uid, uid)
+        assert.match(res.headers.get('cache-control'), /no-store/)
+      }
+    } finally {
+      server.close()
+    }
+  })
+
   it('shares Vercel initialization across requests and retries failed startup', async () => {
+    const previousProfile = process.env.API_PROFILE
     const init = require('./generateConfig')
     const config = require.cache[require.resolve('./generateConfig')]
     const entry = require.resolve('./api/handler')
@@ -145,6 +398,8 @@ describe('methods in server.js', () => {
       assert.strictEqual(options.status, 204)
     } finally {
       config.exports = init
+      if (previousProfile === undefined) delete process.env.API_PROFILE
+      else process.env.API_PROFILE = previousProfile
       delete require.cache[entry]
       server.close()
     }

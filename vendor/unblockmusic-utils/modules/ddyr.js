@@ -1,5 +1,4 @@
 const axios = require('axios');
-const logger = require('../src/logger');
 const br = process.env.DISABLE_FLAC === 'true' ? 'standard' : 'hires';
 
 /** * 通过ddyr音源获取音乐URL
@@ -8,16 +7,11 @@ const br = process.env.DISABLE_FLAC === 'true' ? 'standard' : 'hires';
  */
 
 module.exports = {
-    async ddyr(id) {
-        try {
-            const response = await axios.get(`https://yy.zddyr.top/lx/api/?source=netease&songmid=${id}&quality=${br}`);
-            if (response.data) {
-                return response.data.url;
-            }
-            return null;
-        } catch (error) {
-            logger.error(`ddyr error: ${error.message}`);
-            return null;
+    async ddyr(id, signal) {
+        const response = await axios.get(`https://yy.zddyr.top/lx/api/?source=netease&songmid=${id}&quality=${br}`, { signal });
+        if (response.data) {
+            return response.data.url;
         }
+        return null;
     }
 }

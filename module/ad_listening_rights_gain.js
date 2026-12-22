@@ -119,7 +119,6 @@ module.exports = async (query, request) => {
           ? safeParse(ad.generalRightsInfo, {})
           : ad?.generalRightsInfo || {}
       Object.assign(hint, hintCfg, gri)
-      console.log(`自动获取 reqUid: ${reqUid}`)
     } catch (e) {
       // 获取广告失败，后续请求会因缺少 reqUid 被拒绝
     }

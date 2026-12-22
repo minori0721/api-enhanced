@@ -27,7 +27,7 @@ module.exports = async (query, request) => {
   )
 
   if (!tokenRes.body.result || !tokenRes.body.result.objectKey) {
-    logger.error('Token分配失败:', tokenRes.body)
+    logger.error('Token分配失败')
     throw {
       status: 500,
       body: {
@@ -49,7 +49,7 @@ module.exports = async (query, request) => {
       })
     ).data
   } catch (error) {
-    logger.error('LBS获取失败:', error.message)
+    logger.error('LBS获取失败')
     throw {
       status: 500,
       body: {
@@ -61,7 +61,7 @@ module.exports = async (query, request) => {
   }
 
   if (!lbs || !lbs.upload || !lbs.upload[0]) {
-    logger.error('无效的LBS响应:', lbs)
+    logger.error('无效的LBS响应')
     throw {
       status: 500,
       body: {
@@ -87,13 +87,9 @@ module.exports = async (query, request) => {
       maxBodyLength: Infinity,
       timeout: 300000,
     })
-    logger.info('上传成功:', filename)
+    logger.info('上传成功')
   } catch (error) {
-    logger.error('上传失败:', {
-      status: error.response?.status,
-      data: error.response?.data,
-      message: error.message,
-    })
+    logger.error('上传失败:', error.response?.status || 500)
     throw {
       status: error.response?.status || 500,
       body: {

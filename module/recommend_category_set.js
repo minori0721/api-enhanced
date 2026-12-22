@@ -8,7 +8,6 @@ module.exports = (query, request) => {
       categoryId: Number(query.category),
     }),
   }
-  console.log(data)
   return request(
     `/api/homepage/daily/song/tag/save`,
     data,

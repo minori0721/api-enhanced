@@ -1,4 +1,5 @@
 // Vercel owns the listener. Concurrent cold-start requests share one Express app.
+if (!process.env.API_PROFILE) process.env.API_PROFILE = 'vercel'
 const generateConfig = require('../generateConfig')
 const { constructServer } = require('../server')
 

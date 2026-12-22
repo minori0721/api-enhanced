@@ -3,12 +3,51 @@ const fs = require('fs')
 const path = require('path')
 const express = require('express')
 const request = require('./util/request')
-const cache = require('./util/apicache').middleware
+const apiCache = require('./util/apicache')
+const { runtimePolicy } = require('./util/runtime-policy')
 const { cookieToJson, getCookieHeader, hasCookie } = require('./util/index')
 const fileUpload = require('express-fileupload')
 const decode = require('safe-decode-uri-component')
 const logger = require('./util/logger.js')
-const { APP_CONF } = require('./util/config.json')
+
+// Only anonymous catalog reads may share a response. Some write routes also
+// accept GET, and the cache key does not include the HTTP method or body.
+const publicReads = new Set([
+  '/search',
+  '/cloudsearch',
+  '/song/detail',
+  '/lyric',
+  '/lyric/new',
+  '/album',
+  '/artists',
+])
+const publicParams = new Set([
+  'id',
+  'ids',
+  'keywords',
+  'type',
+  'limit',
+  'offset',
+  'randomCNIP',
+  'timestamp',
+])
+
+function isPublicRead(req) {
+  return (
+    req.method === 'GET' &&
+    publicReads.has(req.path) &&
+    !process.env.NETEASE_COOKIE &&
+    !req.headers.cookie &&
+    !req.headers.authorization &&
+    !req.headers['transfer-encoding'] &&
+    !(Number(req.headers['content-length']) > 0) &&
+    !req.files &&
+    (!req.body || !Object.keys(req.body).length) &&
+    Object.keys(req.query).every(
+      (key) => publicParams.has(key) && typeof req.query[key] === 'string',
+    )
+  )
+}
 
 /**
  * @typedef {{
@@ -128,6 +167,7 @@ function createConsoleSpinner(message = '启动中') {
  * @returns {Promise<import("express").Express>} The server instance.
  */
 async function constructServer(moduleDefs) {
+  const policy = runtimePolicy()
   const app = express()
   const { CORS_ALLOW_ORIGIN } = process.env
   const allowOrigins = parseCorsAllowOrigins(CORS_ALLOW_ORIGIN)
@@ -204,7 +244,112 @@ async function constructServer(moduleDefs) {
   /**
    * Cache
    */
-  app.use(cache('2 minutes', (_, res) => res.statusCode === 200))
+  const catalogCache = apiCache
+    .newInstance({
+      memory: {
+        maxBytes: policy.cacheBytes,
+        maxEntries: 2000,
+        maxEntryBytes: 512 * 1024,
+      },
+      // CORS is negotiated for each request, including cache hits.
+      headerBlacklist: ['access-control-allow-origin', 'vary', 'set-cookie'],
+    })
+    .middleware(
+      '2 minutes',
+      (_, res) =>
+        res.statusCode === 200 &&
+        !res.hasHeader('set-cookie') &&
+        !res.locals.skipCache,
+    )
+  // Share only a transient HTTP status, never an error body or session headers.
+  const pendingReads = new Map()
+  const failedReads = new Map()
+  let activeMatches = 0
+  app.use((req, res, next) => {
+    if (isPublicRead(req)) {
+      if (
+        req.headers['x-apicache-bypass'] ||
+        req.headers['x-apicache-force-fetch']
+      )
+        return catalogCache(req, res, next)
+      const key = req.hostname + req.originalUrl
+      const unavailable = (status) => {
+        res.set('Cache-Control', 'private, no-store')
+        return res
+          .status(status)
+          .json({ code: status, msg: 'Service unavailable', data: null })
+      }
+      const recent = failedReads.get(key)
+      if (recent && recent.until > Date.now()) return unavailable(recent.status)
+      failedReads.delete(key)
+      const pending = pendingReads.get(key)
+      if (pending) {
+        return pending.then((result) => {
+          if (res.destroyed) return
+          if (result?.status) return unavailable(result.status)
+          if (result?.body) {
+            res.set('Cache-Control', 'private, no-store')
+            return res.type('json').send(result.body)
+          }
+          catalogCache(req, res, next)
+        })
+      }
+      if (pendingReads.size < 256) {
+        pendingReads.set(
+          key,
+          new Promise((resolve) => {
+            const done = () => {
+              res.off('finish', done)
+              res.off('close', done)
+              pendingReads.delete(key)
+              if (
+                res.writableFinished &&
+                [502, 503, 504].includes(res.statusCode) &&
+                !res.hasHeader('set-cookie')
+              ) {
+                if (failedReads.size >= 256)
+                  failedReads.delete(failedReads.keys().next().value)
+                failedReads.set(key, {
+                  status: res.statusCode,
+                  until: Date.now() + 1000,
+                })
+                return resolve({ status: res.statusCode })
+              }
+              if (res.writableFinished && res.locals.oversizedBody) {
+                return resolve({ body: res.locals.oversizedBody })
+              }
+              resolve()
+            }
+            res.once('finish', done)
+            res.once('close', done)
+          }),
+        )
+      }
+      return catalogCache(req, res, next)
+    }
+    res.set('Cache-Control', 'private, no-store')
+    // Reserve capacity for direct playback and account actions under match load.
+    if (/^\/song\/url\/match\/?$/i.test(req.path)) {
+      if (activeMatches >= policy.matches) {
+        res.set('Retry-After', '3')
+        res.set('Access-Control-Expose-Headers', 'Retry-After')
+        return res.status(429).json({
+          code: 429,
+          reason: 'busy',
+          data: [],
+          msg: 'Too many requests',
+        })
+      }
+      activeMatches++
+      const controller = new AbortController()
+      res.locals.matchSignal = controller.signal
+      res.once('close', () => {
+        activeMatches--
+        if (!res.writableFinished) controller.abort()
+      })
+    }
+    next()
+  })
 
   /**
    * Special Routers
@@ -246,13 +391,12 @@ async function constructServer(moduleDefs) {
       const query = Object.assign({}, req.query, req.body, req.files, {
         cookie,
       })
+      if (res.locals.matchSignal) query.matchSignal = res.locals.matchSignal
 
       try {
-        let usedCrypto = ''
         const moduleResponse = await moduleDef.module(query, (...params) => {
           const obj = [...params]
           const options = obj[2] || {}
-          usedCrypto = options.crypto || ''
           let ip = ''
 
           if (options.randomCNIP) {
@@ -272,12 +416,22 @@ async function constructServer(moduleDefs) {
             ...options,
             ip,
           }
+          // Leave writes, uploads and user-specified shorter deadlines alone.
+          if (
+            publicReads.has(moduleDef.route) ||
+            moduleDef.route === '/song/url/v1' ||
+            moduleDef.route === '/playlist/detail'
+          ) {
+            const limit = moduleDef.route === '/playlist/detail' ? 14000 : 11000
+            const requested = Number(options.timeout)
+            obj[2].timeout = requested > 0 ? Math.min(requested, limit) : limit
+          }
 
           return request(...obj)
         })
-        const displayCrypto = usedCrypto || (APP_CONF.encrypt ? 'eapi' : 'api')
         logger.info(
-          `Request Success: [${displayCrypto}] ${decode(req.originalUrl)}`,
+          `Request: ${moduleDef.route}`,
+          Number(moduleResponse.status),
         )
 
         // 夹带私货部分：如果开启了通用解锁，并且是获取歌曲URL的接口，则尝试解锁（如果需要的话）ヾ(≧▽≦*)o
@@ -292,11 +446,11 @@ async function constructServer(moduleDefs) {
             [1, 4].includes(song.fee)
           ) {
             const { matchID } = require('./vendor/unblockmusic-utils/src/match')
-            logger.info('Starting unblock(uses general unblock):', req.query.id)
             const result = await matchID(req.query.id)
-            song.url = result.data.url
-            song.freeTrialInfo = null
-            logger.info('Unblock success! url:', song.url)
+            if (result.data?.url) {
+              song.url = result.data.url
+              song.freeTrialInfo = null
+            }
           }
           if (song.url && song.url.includes('kuwo')) {
             const proxy = process.env.PROXY_URL
@@ -308,6 +462,9 @@ async function constructServer(moduleDefs) {
         }
 
         const cookies = moduleResponse.cookie
+        res.locals.skipCache = Boolean(
+          cookies?.length || moduleResponse.body?.code !== 200,
+        )
         if (!query.noCookie) {
           if (Array.isArray(cookies) && cookies.length > 0) {
             if (req.protocol === 'https') {
@@ -330,10 +487,10 @@ async function constructServer(moduleDefs) {
 
         res.status(moduleResponse.status).send(moduleResponse.body)
       } catch (/** @type {*} */ moduleResponse) {
-        logger.error(`${decode(req.originalUrl)}`, {
-          status: moduleResponse.status,
-          body: moduleResponse.body,
-        })
+        logger.error(
+          `Request failed: ${moduleDef.route}`,
+          Number(moduleResponse.status) || 500,
+        )
         if (!moduleResponse.body) {
           res.status(404).send({
             code: 404,
@@ -344,7 +501,7 @@ async function constructServer(moduleDefs) {
         }
         if (moduleResponse.body.code == '301')
           moduleResponse.body.msg = '需要登录'
-        if (!query.noCookie) {
+        if (!query.noCookie && moduleResponse.cookie?.length) {
           res.append('Set-Cookie', moduleResponse.cookie)
         }
 

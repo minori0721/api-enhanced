@@ -31,6 +31,7 @@ module.exports = async (query, request) => {
   }
 
   const res = await axios({
+    timeout: 5000,
     method: 'POST',
     url: APP_CONF.apiDomain + '/api/bsr/sk/get',
     headers: {

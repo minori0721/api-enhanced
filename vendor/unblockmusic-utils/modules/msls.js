@@ -1,5 +1,4 @@
 const axios = require('axios');
-const logger = require('../src/logger');
 
 /** * 通过msls音源获取音乐URL
  * @param {string} id - 网易云音乐歌曲ID
@@ -7,30 +6,18 @@ const logger = require('../src/logger');
  */
 
 module.exports = {
-    async msls(id) {
-        try {
-            const response = await axios.get(`https://api.msls1441.com/?type=url&id=${id}`, {
-                maxRedirects: 0,
-                validateStatus: (status) => status >= 200 && status < 400
-            });
-            if (response.headers.location) {
-                return response.headers.location;
-            }
-            if (response.data && typeof response.data === 'object' && response.data.url) {
-                return response.data.url;
-            }
-            return null;
-        } catch (error) {
-            try {
-                const response = await axios.get(`https://api.msls1441.com/?type=url&id=${id}`);
-                if (typeof response.data === 'string' && response.data.startsWith('http')) {
-                    return response.data;
-                }
-                return null;
-            } catch (e) {
-                logger.error(`msls error: ${e.message}`);
-                return null;
-            }
+    async msls(id, signal) {
+        const response = await axios.get(`https://api.msls1441.com/?type=url&id=${id}`, {
+            signal,
+            maxRedirects: 0,
+            validateStatus: (status) => status >= 200 && status < 400
+        });
+        if (response.headers.location) {
+            return response.headers.location;
         }
+        if (response.data && typeof response.data === 'object' && response.data.url) {
+            return response.data.url;
+        }
+        return typeof response.data === 'string' && response.data.startsWith('http') ? response.data : null;
     }
 }

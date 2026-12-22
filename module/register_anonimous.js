@@ -1,8 +1,6 @@
 // 获取游客cookie
 
 const CryptoJS = require('crypto-js')
-const path = require('path')
-const fs = require('fs')
 const ID_XOR_KEY_1 = '3go8&$8*3*3h0k(2)2'
 const logger = require('../util/logger.js')
 
@@ -24,10 +22,7 @@ function cloudmusic_dll_encode_id(some_id) {
   return CryptoJS.enc.Base64.stringify(digest)
 }
 
-module.exports = async (query, request) => {
-  const deviceId = generateDeviceId()
-  logger.info(`Successfully registered anonimous token, deviceId: ${deviceId}`)
-  global.deviceId = deviceId
+module.exports = async (query, request, deviceId = generateDeviceId()) => {
   const encodedId = CryptoJS.enc.Base64.stringify(
     CryptoJS.enc.Utf8.parse(
       `${deviceId} ${cloudmusic_dll_encode_id(deviceId)}`,
@@ -42,6 +37,7 @@ module.exports = async (query, request) => {
     createOption(query, 'xeapi'),
   )
   if (result.body.code === 200) {
+    logger.info('Anonymous registration succeeded')
     result = {
       status: 200,
       body: {

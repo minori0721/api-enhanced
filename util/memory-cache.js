@@ -1,70 +1,73 @@
 class MemoryCache {
-  constructor() {
+  constructor({ maxBytes = Infinity, maxEntries = Infinity, onRemove } = {}) {
     this.cache = new Map()
-    this.size = 0
+    this.bytes = 0
+    this.maxBytes = maxBytes
+    this.maxEntries = maxEntries
+    this.onRemove = onRemove
   }
 
-  add(key, value, time, timeoutCallback) {
-    // 移除旧的条目（如果存在）
-    const old = this.cache.get(key)
-    if (old) {
-      clearTimeout(old.timeout)
+  get size() {
+    return this.cache.size
+  }
+
+  add(key, value, time, timeoutCallback, bytes = 0) {
+    this.delete(key)
+    if (bytes > this.maxBytes || this.maxEntries < 1) return null
+    while (this.bytes + bytes > this.maxBytes || this.size >= this.maxEntries) {
+      this.delete(this.cache.keys().next().value)
     }
 
     // 创建新的缓存条目
     const entry = {
       value,
+      bytes,
+      timeoutCallback,
       expire: time + Date.now(),
-      timeout: setTimeout(() => {
-        this.delete(key)
-        if (typeof timeoutCallback === 'function') {
-          timeoutCallback(value, key)
-        }
-      }, time),
+      timeout: setTimeout(() => this.delete(key, true), time).unref(),
     }
 
     this.cache.set(key, entry)
-    this.size = this.cache.size
+    this.bytes += bytes
 
     return entry
   }
 
-  delete(key) {
+  delete(key, expired = false) {
     const entry = this.cache.get(key)
     if (entry) {
       clearTimeout(entry.timeout)
       this.cache.delete(key)
-      this.size = this.cache.size
+      this.bytes -= entry.bytes
+      this.onRemove?.(key)
+      if (expired) entry.timeoutCallback?.(entry.value, key)
     }
     return null
   }
 
   get(key) {
-    return this.cache.get(key) || null
+    const entry = this.cache.get(key)
+    if (!entry) return null
+    // Timer callbacks can be delayed while the instance is suspended or busy.
+    if (Date.now() >= entry.expire) return this.delete(key, true)
+    this.cache.delete(key)
+    this.cache.set(key, entry)
+    return entry
   }
 
   getValue(key) {
-    const entry = this.cache.get(key)
-    return entry ? entry.value : undefined
+    return this.get(key)?.value
   }
 
   clear() {
     this.cache.forEach((entry) => clearTimeout(entry.timeout))
     this.cache.clear()
-    this.size = 0
+    this.bytes = 0
     return true
   }
 
   has(key) {
-    const entry = this.cache.get(key)
-    if (!entry) return false
-
-    if (Date.now() > entry.expire) {
-      this.delete(key)
-      return false
-    }
-
-    return true
+    return Boolean(this.get(key))
   }
 }
 

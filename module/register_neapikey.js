@@ -11,6 +11,7 @@ module.exports = async (query, request) => {
   const behavior = query.behavior === 'update' ? 'update' : 'open'
 
   const res = await axios({
+    timeout: 5000,
     method: 'GET',
     url: APP_CONF.apiDomain + '/api/gorilla/algorithm/record',
     params: { version, behavior },

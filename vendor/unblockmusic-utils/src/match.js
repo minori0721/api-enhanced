@@ -1,104 +1,99 @@
-const logger = require('./logger');
-const providers = require('./providers');
-const availableModules = Object.keys(providers);
+const providers = require('./providers')
+const { createGuard } = require('./guard')
+const policy = require('../../../util/runtime-policy').runtimePolicy()
+const names = Object.keys(providers)
+// unm runs its own multi-provider lookup and cannot cancel in-flight work.
+const guards = new Map(
+  names.map((name) => [
+    name,
+    createGuard({
+      limit: name === 'unm' ? Math.min(16, policy.perSource) : policy.perSource,
+      maxQueue: policy.matches,
+    }),
+  ]),
+)
 
-function loadModule(moduleName) {
-  if (!availableModules.includes(moduleName)) return null;
-  try {
-    return providers[moduleName]();
-  } catch (error) {
-    logger.error(`Failed to load module ${moduleName}: ${error.message}`);
-    return null;
-  }
+const messages = {
+  no_match: 'No available source found',
+  timeout: 'Source timed out',
+  rate_limited: 'Source rate limited',
+  source_error: 'Source request failed',
+  unavailable: 'Source unavailable',
+  source_unavailable: 'Source unavailable',
+  circuit_open: 'Source cooling down',
+  busy: 'Source busy',
+  cancelled: 'Request cancelled',
 }
 
-/**
- * 匹配歌曲ID并返回可用的音乐URL
- * @param {string} id - 网易云音乐歌曲ID
- * @param {string} source - 指定的音源模块名称（可选）
- * @returns {Object} 包含code、message和data的对象
- */
-async function matchID(id, source = null) {
-  if (!id) {
-    return {
-      code: 400,
-      message: 'Missing id parameter',
-      data: null
-    };
-  }
-
-  // 如果指定了特定音源
-  if (source) {
-    const module = loadModule(source);
-    if (!module) {
-      return {
-        code: 404,
-        message: `Module ${source} not found`,
-        data: null
-      };
-    }
-
-    try {
-      const url = await module(id);
-
-      if (url) {
-        return {
-          code: 200,
-          message: 'success',
-          data: {
-            url: url,
-            source: source
-          }
-        };
-      } else {
-        return {
-          code: 500,
-          message: `No available source found from ${source}`,
-          data: null
-        };
-      }
-    } catch (error) {
-      return {
-        code: 500,
-        message: `Error from ${source}: ${error.message}`,
-        data: null
-      };
-    }
-  }
-
-  // 如果没有指定音源，遍历所有可用模块
-  for (const moduleName of availableModules) {
-    try {
-      const module = loadModule(moduleName);
-      if (!module) {
-        continue;
-      }
-
-      const url = await module(id);
-
-      if (url && url !== null) {
-        return {
-          code: 200,
-          message: 'success',
-          data: {
-            url: url,
-            source: moduleName
-          }
-        };
-      }
-    } catch (error) {
-      logger.error(`Error from ${moduleName}: ${error.message}`);
-      // 继续尝试下一个模块
-      continue;
-    }
-  }
-
-  // 所有模块都失败
-  return {
-    code: 500,
-    message: 'No available source found',
-    data: null
-  };
+function failure(code, reason, message) {
+  return { code, reason, message, data: null }
 }
 
-module.exports = { matchID };
+function sourceList(value) {
+  if (typeof value !== 'string' || value.length > 256) return []
+  return value.split(',').filter((name) => guards.has(name))
+}
+
+// A legacy source still means exactly one provider. A cooperating player can
+// supply the remaining order and let the server finish the same search once.
+async function matchID(id, source = null, { cascade, skip, signal } = {}) {
+  if (!id) return failure(400, 'invalid_request', 'Missing id parameter')
+  if (source && !guards.has(source))
+    return failure(404, 'unknown_source', 'Unknown source')
+
+  const grouped = source && typeof cascade === 'string' && cascade.length <= 256
+  const excluded = source ? [] : sourceList(skip)
+  const order = grouped
+    ? [...new Set([source, ...sourceList(cascade), ...names])]
+    : source
+      ? [source]
+      : names.filter((name) => !excluded.includes(name))
+  const deadline = Date.now() + 11500
+  const attempted = []
+  const wrap = (result, complete) =>
+    grouped ? { ...result, attempted, complete } : result
+  let reason = 'no_match'
+  for (const name of order) {
+    if (signal?.aborted)
+      return wrap(failure(500, 'cancelled', messages.cancelled), true)
+    if (Date.now() >= deadline)
+      return wrap(failure(500, 'timeout', messages.timeout), false)
+    attempted.push(name)
+    let resolve
+    try {
+      resolve = providers[name]()
+    } catch {
+      reason = 'source_unavailable'
+      continue
+    }
+    const timeout = name === 'unm' ? 8000 : 5000
+    const result = await guards.get(name)(
+      (abort) => resolve(id, abort),
+      timeout,
+      deadline,
+      signal,
+    )
+    if (result.reason === 'cancelled')
+      return wrap(failure(500, 'cancelled', messages.cancelled), true)
+    if (result.reason === 'deadline')
+      return wrap(failure(500, 'timeout', messages.timeout), false)
+    if (typeof result.url === 'string' && result.url) {
+      return wrap(
+        {
+          code: 200,
+          message: 'success',
+          data: { url: result.url, source: name },
+        },
+        attempted.length === order.length,
+      )
+    }
+    if (result.reason === 'busy' && Date.now() >= deadline) {
+      attempted.pop()
+      return wrap(failure(500, 'timeout', messages.timeout), false)
+    }
+    if (result.reason && result.reason !== 'no_match') reason = result.reason
+  }
+  return wrap(failure(500, reason, messages[reason]), true)
+}
+
+module.exports = { matchID }

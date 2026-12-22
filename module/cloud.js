@@ -71,7 +71,7 @@ module.exports = async (query, request) => {
       if (info.album) album = info.album
       if (info.artist) artist = info.artist
     } catch (error) {
-      logger.info('元数据解析错误:', error.message)
+      logger.warn('元数据解析错误')
     }
 
     const tokenRes = await request(
@@ -89,7 +89,7 @@ module.exports = async (query, request) => {
     )
 
     if (!tokenRes.body.result || !tokenRes.body.result.resourceId) {
-      logger.error('Token分配失败:', tokenRes.body)
+      logger.error('Token分配失败')
       return Promise.reject({
         status: 500,
         body: {
@@ -103,10 +103,10 @@ module.exports = async (query, request) => {
     if (res.body.needUpload) {
       logger.info('需要上传，开始上传流程...')
       try {
-        const uploadInfo = await uploadPlugin(query, request)
-        logger.info('上传完成:', uploadInfo?.body?.result?.resourceId)
+        await uploadPlugin(query, request)
+        logger.info('上传完成')
       } catch (uploadError) {
-        logger.error('上传失败:', uploadError)
+        logger.error('上传失败')
         return Promise.reject(uploadError)
       }
     } else {
@@ -129,7 +129,7 @@ module.exports = async (query, request) => {
     )
 
     if (res2.body.code !== 200) {
-      logger.error('云盘信息上传失败:', res2.body)
+      logger.error('云盘信息上传失败')
       return Promise.reject({
         status: res2.status || 500,
         body: {

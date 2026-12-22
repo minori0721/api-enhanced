@@ -19,36 +19,37 @@ module.exports = async (query, request) => {
   if (query.unblock === 'true') {
     try {
       const result = await matchID(query.id, query.source)
-      logger.info('Starting unblock(uses modules unblock):', query.id, result)
-      const useProxy = process.env.ENABLE_PROXY || 'false'
-      let proxyUrl = ''
-      if (result.data.url && result.data.url.includes('kuwo')) {
-        proxyUrl =
-          useProxy === 'true' && process.env.PROXY_URL
-            ? process.env.PROXY_URL + result.data.url
-            : result.data.url
+      if (result.data?.url) {
+        const useProxy = process.env.ENABLE_PROXY || 'false'
+        let proxyUrl = ''
+        if (result.data.url && result.data.url.includes('kuwo')) {
+          proxyUrl =
+            useProxy === 'true' && process.env.PROXY_URL
+              ? process.env.PROXY_URL + result.data.url
+              : result.data.url
+        }
+        return {
+          status: 200,
+          body: {
+            code: 200,
+            msg: 'Warning: Customizing unblock sources is not supported on this endpoint. Please use `/song/url/match` instead.',
+            data: [
+              {
+                id: Number(query.id),
+                url: result.data.url,
+                type: 'flac',
+                level: query.level,
+                freeTrialInfo: 'null',
+                fee: 0,
+                proxyUrl: proxyUrl || '',
+              },
+            ],
+          },
+          cookie: [],
+        }
       }
-      return {
-        status: 200,
-        body: {
-          code: 200,
-          msg: 'Warning: Customizing unblock sources is not supported on this endpoint. Please use `/song/url/match` instead.',
-          data: [
-            {
-              id: Number(query.id),
-              url: result.data.url,
-              type: 'flac',
-              level: query.level,
-              freeTrialInfo: 'null',
-              fee: 0,
-              proxyUrl: proxyUrl || '',
-            },
-          ],
-        },
-        cookie: [],
-      }
-    } catch (e) {
-      console.error('Error in unblocking music:', e)
+    } catch {
+      logger.warn('Audio match failed, using normal playback')
     }
   }
   if (data.level == 'sky') {

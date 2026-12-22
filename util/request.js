@@ -30,10 +30,10 @@ const {
 const registerNeapikey = require('../module/register_neapikey')
 
 // 预先读取匿名token并缓存
-const anonymous_token = fs.readFileSync(
-  path.resolve(tmpPath, './anonymous_token'),
-  'utf-8',
-)
+const guestPath = path.resolve(tmpPath, 'anonymous_token')
+let anonymous_token = fs.existsSync(guestPath)
+  ? fs.readFileSync(guestPath, 'utf-8')
+  : ''
 const xeapiPublicKeyPath = path.resolve(tmpPath, './xeapi_public_key')
 let xeapi_public_key = null
 const loadXeapiPublicKey = () => {
@@ -43,7 +43,7 @@ const loadXeapiPublicKey = () => {
         fs.readFileSync(xeapiPublicKeyPath, 'utf-8'),
       )
     } catch (error) {
-      console.log('[ERR]', error)
+      logger.error('Failed to read public key cache')
     }
   }
   return xeapi_public_key
@@ -81,7 +81,7 @@ let neapiRefreshing = null
 const refreshNeapiKey = (version) => {
   if (!neapiRefreshing) {
     neapiRefreshing = registerNeapikey({ version, behavior: 'update' }, null)
-      .catch((error) => console.log('[ERR]', error))
+      .catch(() => logger.error('Failed to refresh API configuration'))
       .finally(() => {
         neapiRefreshing = null
       })
@@ -430,7 +430,7 @@ const createRequest = async (uri, data, options) => {
         break
 
       default:
-        console.log('[ERR]', 'Unknown Crypto:', crypto)
+        logger.error('Unknown request mode')
         break
     }
     const use_e_r = (crypto === 'eapi' || crypto === 'weapi') && data.e_r
@@ -489,7 +489,7 @@ const createRequest = async (uri, data, options) => {
             console.error('代理配置无效,不使用代理')
           }
         } catch (e) {
-          console.error('代理URL解析失败:', e.message)
+          logger.error('代理URL解析失败')
         }
       }
     } else {
@@ -606,17 +606,23 @@ const createRequest = async (uri, data, options) => {
         if (answer.status === 200) {
           resolve(answer)
         } else {
-          console.log('[ERR]', answer)
+          logger.warn('Upstream rejected request', answer.status)
           reject(answer)
         }
       })
       .catch((err) => {
         answer.status = 502
         answer.body = { code: 502, msg: err.message || err }
-        console.log('[ERR]', answer)
+        logger.error('Upstream transport failure', answer.status)
         reject(answer)
       })
   })
 }
 
 module.exports = createRequest
+createRequest.setAnonymousToken = (value) => {
+  anonymous_token = value
+}
+createRequest.setPublicKey = (value) => {
+  xeapi_public_key = value
+}

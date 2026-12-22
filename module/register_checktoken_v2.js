@@ -139,7 +139,7 @@ module.exports = async () => {
   try {
     token = await fetchToken()
   } catch (e) {
-    logger.warn('[checkToken v2]', e.message)
+    logger.warn('[checkToken v2] Request failed')
   }
   return {
     status: 200,
@@ -152,7 +152,7 @@ module.exports.getToken = async () => {
   try {
     return await fetchToken()
   } catch (e) {
-    logger.warn('[checkToken v2]', e.message)
+    logger.warn('[checkToken v2] Request failed')
     return ''
   }
 }

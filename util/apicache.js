@@ -35,8 +35,8 @@ function getSafeHeaders(res) {
   return res.getHeaders ? res.getHeaders() : res._headers
 }
 
-function ApiCache() {
-  var memCache = new MemoryCache()
+function ApiCache(memory) {
+  var memCache = new MemoryCache({ ...memory, onRemove: removeIndexEntry })
 
   var globalOptions = {
     debug: false,
@@ -109,12 +109,20 @@ function ApiCache() {
     var groupName = req.apicacheGroup
 
     if (groupName) {
-      debug('group detected "' + groupName + '"')
+      debug('group detected')
       var group = (index.groups[groupName] = index.groups[groupName] || [])
       group.unshift(key)
     }
 
-    index.all.unshift(key)
+    index.all.add(key)
+  }
+
+  function removeIndexEntry(key) {
+    index.all.delete(key)
+    for (const [name, group] of Object.entries(index.groups)) {
+      index.groups[name] = group.filter(doesntMatch(key))
+      if (!index.groups[name].length) delete index.groups[name]
+    }
   }
 
   function filterBlacklistedHeaders(headers) {
@@ -138,7 +146,7 @@ function ApiCache() {
     }
   }
 
-  function cacheResponse(key, value, duration) {
+  function cacheResponse(key, value, duration, req) {
     var redis = globalOptions.redisClient
     var expireCallback = globalOptions.events.expire
 
@@ -151,9 +159,18 @@ function ApiCache() {
         debug('[apicache] error in redis.hset()')
       }
     } else {
-      memCache.add(key, value, duration, expireCallback)
+      const bytes = memory
+        ? Buffer.byteLength(key) +
+          Buffer.byteLength(value.data) +
+          Buffer.byteLength(JSON.stringify(value.headers))
+        : 0
+      if (memCache.add(key, value, duration, expireCallback, bytes))
+        addIndexEntries(key, req)
+      return
     }
 
+    addIndexEntries(key, req)
+    clearTimeout(timers[key])
     // add automatic cache clearing from duration, includes max limit on setTimeout
     timers[key] = setTimeout(
       function () {
@@ -164,6 +181,15 @@ function ApiCache() {
   }
 
   function accumulateContent(res, content) {
+    if (!res._apicache.cacheable) return
+    if (memory && content) {
+      res._apicache.bytes += Buffer.byteLength(content)
+      if (res._apicache.bytes > memory.maxEntryBytes) {
+        res._apicache.cacheable = false
+        res._apicache.content = undefined
+        return
+      }
+    }
     if (content) {
       if (typeof content == 'string') {
         res._apicache.content = (res._apicache.content || '') + content
@@ -205,6 +231,7 @@ function ApiCache() {
       writeHead: res.writeHead,
       end: res.end,
       cacheable: true,
+      bytes: 0,
       content: undefined,
     }
 
@@ -239,10 +266,19 @@ function ApiCache() {
     // patch res.end
     res.end = function (content, encoding) {
       if (shouldCacheResponse(req, res, toggle)) {
+        // A single large JSON response can serve existing waiters without
+        // entering the LRU or being copied into a second buffer.
+        if (
+          memory &&
+          !res._apicache.bytes &&
+          Buffer.isBuffer(content) &&
+          content.length > memory.maxEntryBytes
+        ) {
+          res.locals.oversizedBody = content
+        }
         accumulateContent(res, content)
 
         if (res._apicache.cacheable && res._apicache.content) {
-          addIndexEntries(key, req)
           var headers = res._apicache.headers || getSafeHeaders(res)
           var cacheObject = createCacheObject(
             res.statusCode,
@@ -250,17 +286,11 @@ function ApiCache() {
             res._apicache.content,
             encoding,
           )
-          cacheResponse(key, cacheObject, duration)
+          cacheResponse(key, cacheObject, duration, req)
 
           // display log entry
           var elapsed = new Date() - req.apicacheTimer
-          debug(
-            'adding cache entry for "' + key + '" @ ' + strDuration,
-            logDuration(elapsed),
-          )
-          debug('_apicache.headers: ', res._apicache.headers)
-          debug('res.getHeaders(): ', getSafeHeaders(res))
-          debug('cacheObject: ', cacheObject)
+          debug('adding cache entry @ ' + strDuration, logDuration(elapsed))
         }
       }
 
@@ -341,10 +371,10 @@ function ApiCache() {
     var redis = globalOptions.redisClient
 
     if (group) {
-      debug('clearing group "' + target + '"')
+      debug('clearing group')
 
       group.forEach(function (key) {
-        debug('clearing cached entry for "' + key + '"')
+        debug('clearing cached entry')
         clearTimeout(timers[key])
         delete timers[key]
         if (!globalOptions.redisClient) {
@@ -353,21 +383,15 @@ function ApiCache() {
           try {
             redis.del(key)
           } catch (err) {
-            logger.info('[apicache] error in redis.del("' + key + '")')
+            logger.info('[apicache] error in redis.del')
           }
         }
-        index.all = index.all.filter(doesntMatch(key))
+        index.all.delete(key)
       })
 
       delete index.groups[target]
     } else if (target) {
-      debug(
-        'clearing ' +
-          (isAutomatic ? 'expired' : 'cached') +
-          ' entry for "' +
-          target +
-          '"',
-      )
+      debug('clearing ' + (isAutomatic ? 'expired' : 'cached') + ' entry')
       clearTimeout(timers[target])
       delete timers[target]
       // clear actual cached entry
@@ -377,24 +401,11 @@ function ApiCache() {
         try {
           redis.del(target)
         } catch (err) {
-          logger.info('[apicache] error in redis.del("' + target + '")')
+          logger.info('[apicache] error in redis.del')
         }
       }
 
-      // remove from global index
-      index.all = index.all.filter(doesntMatch(target))
-
-      // remove target from each group that it may exist in
-      Object.keys(index.groups).forEach(function (groupName) {
-        index.groups[groupName] = index.groups[groupName].filter(
-          doesntMatch(target),
-        )
-
-        // delete group if now empty
-        if (!index.groups[groupName].length) {
-          delete index.groups[groupName]
-        }
-      })
+      if (redis) removeIndexEntry(target)
     } else {
       debug('clearing entire index')
 
@@ -408,7 +419,7 @@ function ApiCache() {
           try {
             redis.del(key)
           } catch (err) {
-            logger.info('[apicache] error in redis.del("' + key + '")')
+            logger.info('[apicache] error in redis.del')
           }
         })
       }
@@ -460,7 +471,7 @@ function ApiCache() {
     if (group) {
       return index.groups[group]
     } else {
-      return index
+      return { all: Array.from(index.all).reverse(), groups: index.groups }
     }
   }
 
@@ -700,11 +711,7 @@ function ApiCache() {
       // send if cache hit from memory-cache
       if (cached) {
         var elapsed = new Date() - req.apicacheTimer
-        debug(
-          'sending cached (memory-cache) version of',
-          key,
-          logDuration(elapsed),
-        )
+        debug('memory-cache hit', logDuration(elapsed))
 
         perf.hit(key)
         return sendCachedResponse(
@@ -723,11 +730,7 @@ function ApiCache() {
           redis.hgetall(key, function (err, obj) {
             if (!err && obj && obj.response) {
               var elapsed = new Date() - req.apicacheTimer
-              debug(
-                'sending cached (redis) version of',
-                key,
-                logDuration(elapsed),
-              )
+              debug('redis hit', logDuration(elapsed))
 
               perf.hit(key)
               return sendCachedResponse(
@@ -810,13 +813,13 @@ function ApiCache() {
 
   this.resetIndex = function () {
     index = {
-      all: [],
+      all: new Set(),
       groups: {},
     }
   }
 
   this.newInstance = function (config) {
-    var instance = new ApiCache()
+    var instance = new ApiCache(config?.memory)
 
     if (config) {
       instance.options(config)
