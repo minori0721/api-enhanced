@@ -3,7 +3,6 @@ const encrypt = require('./crypto')
 const CryptoJS = require('crypto-js')
 const { default: axios } = require('axios')
 const logger = require('./logger')
-const { PacProxyAgent } = require('pac-proxy-agent')
 const http = require('http')
 const https = require('https')
 const tunnel = require('tunnel')
@@ -53,7 +52,6 @@ const loadXeapiPublicKey = () => {
 const floor = Math.floor
 const random = Math.random
 const now = Date.now
-const keys = Object.keys
 const stringify = JSON.stringify
 const parse = JSON.parse
 const characters = 'abcdefghijklmnopqrstuvwxyz'
@@ -194,20 +192,6 @@ const processCookieObject = (cookie, crypto) => {
   return processedCookie
 }
 
-// header cookie生成
-const createHeaderCookie = (header) => {
-  const headerKeys = keys(header)
-  const cookieParts = new Array(headerKeys.length)
-
-  for (let i = 0, len = headerKeys.length; i < len; i++) {
-    const key = headerKeys[i]
-    cookieParts[i] =
-      encodeURIComponent(key) + '=' + encodeURIComponent(header[key])
-  }
-
-  return cookieParts.join('; ')
-}
-
 // requestId生成
 const generateRequestId = () => {
   return `${now()}_${floor(random() * 1000)
@@ -313,11 +297,12 @@ const createRequest = async (uri, data, options) => {
         headers['x-aeapi'] = true
         headers['content-type'] =
           'application/x-www-form-urlencoded;charset=utf-8'
-        headers['x-deviceid'] = cookie.deviceId
+        const secondaryId = cookie.sDeviceId || cookie.deviceId
+        if (cookie.deviceId) headers['x-deviceid'] = cookie.deviceId
         headers['x-os'] = xeapiOs
         headers['x-osver'] = xeapiOsver
         headers['x-appver'] = xeapiAppver
-        headers['x-sdeviceid'] = cookie.sDeviceId || cookie.deviceId
+        if (secondaryId) headers['x-sdeviceid'] = secondaryId
         headers['x-buildver'] = xeapiBuildver
         if (cookie.MUSIC_U) headers['x-music-u'] = cookie.MUSIC_U
         if (options.checkToken) {
@@ -329,8 +314,7 @@ const createRequest = async (uri, data, options) => {
           osver: xeapiOsver,
           appver: xeapiAppver,
           buildver: xeapiBuildver,
-          deviceId: cookie.deviceId,
-          sDeviceId: cookie.sDeviceId || cookie.deviceId,
+          sDeviceId: secondaryId,
         }
         headers['Cookie'] = cookieObjToString(xeapiCookie)
         url = (options.domain || XEAPI_DOMAIN) + '/xeapi/' + uri.substr(5)
@@ -370,7 +354,7 @@ const createRequest = async (uri, data, options) => {
         }
         if (cookie.MUSIC_U) neapiCookie['MUSIC_U'] = cookie.MUSIC_U
         if (cookie.MUSIC_A) neapiCookie['MUSIC_A'] = cookie.MUSIC_A
-        headers['Cookie'] = createHeaderCookie(neapiCookie)
+        headers['Cookie'] = cookieObjToString(neapiCookie)
         headers['User-Agent'] = options.ua || chooseUserAgent('api', 'android')
         headers['content-type'] =
           'application/x-www-form-urlencoded;charset=utf-8'
@@ -410,7 +394,7 @@ const createRequest = async (uri, data, options) => {
         if (options.checkToken) header['X-antiCheatToken'] = token
         if (crypto === 'eapi' && cookie.NMTID) header['NMTID'] = cookie.NMTID
 
-        headers['Cookie'] = createHeaderCookie(header)
+        headers['Cookie'] = cookieObjToString(header)
         headers['User-Agent'] =
           options.ua ||
           (cookie.os === 'osx'
@@ -464,6 +448,7 @@ const createRequest = async (uri, data, options) => {
     // 代理处理
     if (options.proxy) {
       if (options.proxy.indexOf('pac') > -1) {
+        const { PacProxyAgent } = require('pac-proxy-agent')
         const agent = new PacProxyAgent(options.proxy)
         settings.httpAgent = agent
         settings.httpsAgent = agent

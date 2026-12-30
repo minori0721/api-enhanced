@@ -17,6 +17,8 @@ cloud_upload_complete cloud_upload_token cloudsearch login_cellphone login_qr_ch
 login_qr_key login_status lyric_new playlist_detail playlist_track_all playlist_tracks search search_match
 song_detail song_download_url_v1 song_like song_like_check song_music_detail song_url_match song_url_v1
 user_cloud user_cloud_detail user_detail user_playlist vip_info`.split(/\s+/));
+const bootstrap = new Set(['generateConfig.js', 'module/register_anonimous.js',
+    'module/register_xeapikey.js', 'module/register_neapikey.js']);
 const version = /^v?\d+\.\d+\.\d+(?:-[\w.-]+)?$/;
 const sha = /^[0-9a-f]{40}$/;
 
@@ -26,7 +28,7 @@ export function classify(files) {
         for (const file of [filename, previous].filter(Boolean)) {
             const name = /^module\/([a-z_0-9]+)\.js$/.exec(file)?.[1];
             if (used.has(name)) endpoints.add('/' + name.replaceAll('_', '/'));
-            if (/^(?:(?:util|plugins)\/[\w./-]+|(?:server|app|main|index)\.js|vercel\.json)$/.test(file)) shared.add(file);
+            if (bootstrap.has(file) || /^(?:(?:util|plugins)\/[\w./-]+|(?:server|app|main|index)\.js|vercel\.json)$/.test(file)) shared.add(file);
             if (['package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'Dockerfile'].includes(file)) deps.add(file);
         }
     }

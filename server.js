@@ -1,11 +1,16 @@
-require('dotenv').config()
+require('./util/env')
 const fs = require('fs')
 const path = require('path')
 const express = require('express')
 const request = require('./util/request')
 const apiCache = require('./util/apicache')
 const { runtimePolicy } = require('./util/runtime-policy')
-const { cookieToJson, getCookieHeader, hasCookie } = require('./util/index')
+const {
+  cookieToJson,
+  getCookieHeader,
+  hasCookie,
+  getProxyPrefix,
+} = require('./util/index')
 const fileUpload = require('express-fileupload')
 const decode = require('safe-decode-uri-component')
 const logger = require('./util/logger.js')
@@ -453,11 +458,8 @@ async function constructServer(moduleDefs) {
             }
           }
           if (song.url && song.url.includes('kuwo')) {
-            const proxy = process.env.PROXY_URL
-            const useProxy = process.env.ENABLE_PROXY || 'false'
-            if (useProxy === 'true' && proxy) {
-              song.proxyUrl = proxy + song.url
-            }
+            const proxy = getProxyPrefix()
+            if (proxy) song.proxyUrl = proxy + song.url
           }
         }
 

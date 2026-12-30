@@ -2,6 +2,7 @@
 // 支持qq音乐、酷狗音乐、酷我音乐、咪咕音乐、第三方网易云API等等(来自GD音乐台)
 
 const logger = require('../util/logger.js')
+const { getProxyPrefix } = require('../util/index.js')
 
 module.exports = async (query, request) => {
   try {
@@ -28,11 +29,8 @@ module.exports = async (query, request) => {
         },
       }
     }
-    const proxy = process.env.PROXY_URL
-    const useProxy = process.env.ENABLE_PROXY || 'false'
     if (result.data.url && result.data.url.includes('kuwo')) {
-      result.proxyUrl =
-        useProxy === 'true' ? proxy + result.data.url : result.data.url
+      result.proxyUrl = getProxyPrefix() + result.data.url
     }
     return {
       status: 200,

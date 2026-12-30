@@ -2588,6 +2588,8 @@ export function song_like(
     id: string | number
     like?: string | boolean
     uid?: string | number
+    userActionMap?: string | Record<string, unknown>
+    sceneParams?: string | Record<string, unknown>
   } & RequestBaseConfig,
 ): Promise<Response>
 

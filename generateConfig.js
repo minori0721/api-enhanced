@@ -1,4 +1,4 @@
-require('dotenv').config()
+require('./util/env')
 const fs = require('fs')
 const path = require('path')
 const registerAnonymous = require('./module/register_anonimous')
@@ -69,7 +69,7 @@ async function refreshApiConfig() {
 
 async function generateConfig() {
   global.cnIp = generateRandomChineseIP()
-  const deviceId = generateDeviceId()
+  const deviceId = global.deviceId || generateDeviceId()
   global.deviceId = deviceId
   // The guest request depends on the public key, not the other API config.
   await Promise.all([

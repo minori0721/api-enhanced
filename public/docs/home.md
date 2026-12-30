@@ -104,7 +104,9 @@ fetch(url).then(function () {
 // {"data":[{"id":33894312,"url":"http://m10.music.126.net/20180104125640/930a968b3fb04908b733506b3833e60b/ymusic/0fd6/4f65/43ed/a8772889f38dfcb91c04da915b301617.mp3","br":320000,"size":10691439,"md5":"a8772889f38dfcb91c04da915b301617","code":200,"expi":1200,"type":"mp3","gain":-2.0E-4,"fee":0,"uf":null,"payed":0,"flag":0,"canExtend":false}],"code": 200}
 ```
 
-v3.3.0 后支持使用 PAC 代理,如 `?proxy=http://192.168.0.1/proxy.pac`
+PAC 代理只在首次使用时加载相关依赖。代理设置仅对当前请求生效，直连和普通 HTTP/HTTPS 代理不需要预先加载 PAC 模块。
+
+本地服务在启动时加载一次 `.env`，已有环境变量优先。修改文件后请重启服务。`ENABLE_PROXY` 和 `PROXY_URL` 用于返回结果中的代理地址，与上述请求参数 `proxy` 不同。只有开启代理且前缀非空时才拼接前缀。
 
 ## 可以在 Node.js 调用
 
@@ -5395,13 +5397,21 @@ let data = encodeURIComponent(
 
 ### 喜欢歌曲 - 新版
 
-说明 : 登录后调用此接口, 传入歌曲 id 用户id和喜欢状态, 可喜欢/取消喜欢歌曲
+说明 : 登录后调用此接口, 可喜欢或取消喜欢歌曲
 
 **必选参数 :**
 
 `id`: 歌曲 id
+
+**可选参数 :**
+
 `uid`: 用户 id
-`like`: 喜欢状态, true 表示喜欢, false 表示取消喜欢
+
+`like`: 默认喜欢, 传入 false 或 0 表示取消喜欢
+
+`userActionMap`: 用户操作信息, 非空时透传
+
+`sceneParams`: 场景参数, 非空时透传
 
 **接口地址 :** `/song/like`
 

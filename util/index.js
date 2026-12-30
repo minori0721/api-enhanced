@@ -131,17 +131,22 @@ module.exports = {
   },
 
   cookieObjToString(cookie) {
-    // 优化：使用预绑定的keys函数和for循环
     const cookieKeys = keys(cookie)
     const result = []
 
-    // 优化：使用for循环和预分配数组
     for (let i = 0, len = cookieKeys.length; i < len; i++) {
       const key = cookieKeys[i]
-      result[i] = `${encode(key)}=${encode(cookie[key])}`
+      const value = cookie[key]
+      if (value != null) result.push(`${encode(key)}=${encode(value)}`)
     }
 
     return result.join('; ')
+  },
+
+  getProxyPrefix() {
+    return process.env.ENABLE_PROXY === 'true'
+      ? (process.env.PROXY_URL || '').trim()
+      : ''
   },
 
   getRandom(num) {

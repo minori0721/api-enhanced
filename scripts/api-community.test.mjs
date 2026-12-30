@@ -79,6 +79,21 @@ test('only changes touching relevant paths or versions update the bot issue', as
     assert.equal(f.issue.state, 'open');
 });
 
+test('bootstrap changes alone notify once, including moved modules', async () => {
+    for (const filename of ['generateConfig.js', 'module/register_anonimous.js',
+        'module/register_xeapikey.js', 'module/register_neapikey.js']) {
+        const f = fixture();
+        f.changes = [filename];
+        const result = await watch(f.request, f.read);
+        assert.ok(result.report.includes(filename));
+        assert.deepEqual(classify([{ previous_filename: filename, filename: 'removed.js' }]),
+            ['公共逻辑和部署：' + filename]);
+        await watch(f.request, f.read, result.checkpoint);
+        assert.equal(f.ranges.length, 1);
+        assert.equal(f.writes.length, 1);
+    }
+});
+
 test('silent comparisons advance from the transferred report and a failed diff retries', async () => {
     const f = fixture();
     const first = await watch(f.request, f.read);

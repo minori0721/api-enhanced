@@ -3,6 +3,129 @@ const main = require('./main')
 const zstd = require('./util/zstd')
 
 describe('Aurora offline contracts', () => {
+  it('loads PAC only on demand and isolates proxy agents per request', async () => {
+    const request = require('./util/request')
+    const pac = require.resolve('pac-proxy-agent')
+    const axios = require('axios').default
+    const original = axios.defaults.adapter
+    const agents = []
+    const send = (proxy) =>
+      request('/api/example', {}, { crypto: 'api', cookie: {}, proxy })
+    try {
+      axios.defaults.adapter = async ({ httpsAgent }) => {
+        agents.push(httpsAgent)
+        return { status: 200, data: { code: 200 }, headers: {} }
+      }
+      await send()
+      await send('http://proxy.invalid:3128')
+      await send('https://proxy.invalid:443')
+      assert.strictEqual(require.cache[pac], undefined)
+      await send('pac+https://proxy.invalid/one.pac')
+      await send('pac+https://proxy.invalid/two.pac')
+      await send()
+      assert.strictEqual(agents.length, 6)
+      const { PacProxyAgent } = require.cache[pac].exports
+      assert.ok(agents[3] instanceof PacProxyAgent)
+      assert.ok(agents[4] instanceof PacProxyAgent)
+      assert.notStrictEqual(agents[3], agents[4])
+      assert.ok(agents[5] instanceof require('https').Agent)
+    } finally {
+      axios.defaults.adapter = original
+    }
+  })
+
+  it('reads live playback settings without reloading dotenv per request', async () => {
+    const playback = require('./module/song_url_v1')
+    const dotenv = require('dotenv')
+    const original = dotenv.config
+    const saved = process.env.ENABLE_RANDOM_CN_IP
+    try {
+      dotenv.config = () => assert.fail('unexpected dotenv reload')
+      for (const enabled of [true, false]) {
+        process.env.ENABLE_RANDOM_CN_IP = String(enabled)
+        const result = await playback(
+          { id: 7, level: 'standard' },
+          (_, data, options) => options.randomCNIP,
+        )
+        assert.strictEqual(result, enabled)
+      }
+    } finally {
+      dotenv.config = original
+      if (saved === undefined) delete process.env.ENABLE_RANDOM_CN_IP
+      else process.env.ENABLE_RANDOM_CN_IP = saved
+    }
+  })
+
+  it('omits only nullish cookie fields and preserves escaping', () => {
+    const { cookieObjToString } = require('./util')
+    assert.strictEqual(
+      cookieObjToString({
+        deviceId: undefined,
+        absent: null,
+        zero: 0,
+        flag: false,
+        empty: '',
+        'a b': 'a=b;c',
+      }),
+      'zero=0; flag=false; empty=; a%20b=a%3Db%3Bc',
+    )
+  })
+
+  it('forwards optional like context only when provided', () => {
+    const like = require('./module/song_like')
+    const payload = (_, data) => data
+    assert.deepStrictEqual(like({ id: 7 }, payload), {
+      trackId: 7,
+      like: true,
+    })
+    const context = { userActionMap: { action: 1 }, sceneParams: 'test' }
+    const query = { id: 7, uid: 0, like: '0', ...context }
+    assert.deepStrictEqual(like(query, payload), {
+      trackId: 7,
+      userid: 0,
+      like: false,
+      ...context,
+    })
+  })
+
+  it('returns no malformed proxy URL when the prefix is missing', async () => {
+    const match = require('./module/song_url_match')
+    const backend = require('./vendor/unblockmusic-utils/src/match')
+    const original = backend.matchID
+    const url = 'https://kuwo.invalid/fixture'
+    const saved = {
+      ENABLE_PROXY: process.env.ENABLE_PROXY,
+      PROXY_URL: process.env.PROXY_URL,
+    }
+    try {
+      backend.matchID = async () => ({ data: { url } })
+      for (const [enabled, prefix, expected] of [
+        ['true', undefined, url],
+        ['true', '   ', url],
+        ['false', 'https://example.invalid/', url],
+        ['true', 'https://example.invalid/', 'https://example.invalid/' + url],
+      ]) {
+        process.env.ENABLE_PROXY = enabled
+        if (prefix === undefined) delete process.env.PROXY_URL
+        else process.env.PROXY_URL = prefix
+        const { body } = await match({ id: 7 })
+        assert.strictEqual(body.data, url)
+        assert.strictEqual(body.proxyUrl, expected)
+        const playback = await require('./module/song_url_v1')({
+          id: 7,
+          unblock: 'true',
+        })
+        assert.strictEqual(playback.body.data[0].proxyUrl, expected)
+      }
+    } finally {
+      backend.matchID = original
+      for (const [name, value] of Object.entries(saved)) {
+        if (value === undefined) delete process.env[name]
+        else process.env[name] = value
+      }
+    }
+  })
+
   it('chooses deployment budgets with explicit overrides and bounded inputs', () => {
     const { runtimePolicy } = require('./util/runtime-policy')
     const defaults = runtimePolicy({})

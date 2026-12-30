@@ -4,12 +4,12 @@
 // 当unblock为true时, 会尝试使用unblockmusic-utils进行解锁, 同时音质设置不会生效, 但仍然为必须传入参数
 // 当level为sky时, 可通过 immerseType 选择沉浸声类型, 支持 c512(新版c51类型)、ste2(新版环绕立体声类型)、aac2(新版aac类型)、c51(c51类型)、ste(环绕立体声类型)、aac(aac类型), 默认为 c51
 
+require('../util/env')
 const logger = require('../util/logger.js')
 const createOption = require('../util/option.js')
-const { cookieToJson } = require('../util/index.js')
+const { cookieToJson, getProxyPrefix } = require('../util/index.js')
 module.exports = async (query, request) => {
   const { matchID } = require('../vendor/unblockmusic-utils/src/match')
-  require('dotenv').config()
   const data = {
     ids: '[' + query.id + ']',
     level: query.level,
@@ -20,13 +20,9 @@ module.exports = async (query, request) => {
     try {
       const result = await matchID(query.id, query.source)
       if (result.data?.url) {
-        const useProxy = process.env.ENABLE_PROXY || 'false'
         let proxyUrl = ''
         if (result.data.url && result.data.url.includes('kuwo')) {
-          proxyUrl =
-            useProxy === 'true' && process.env.PROXY_URL
-              ? process.env.PROXY_URL + result.data.url
-              : result.data.url
+          proxyUrl = getProxyPrefix() + result.data.url
         }
         return {
           status: 200,
