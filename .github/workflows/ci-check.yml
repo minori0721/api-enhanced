@@ -45,5 +45,8 @@ jobs:
       - name: Unit tests
         run: pnpm exec mocha -r intelli-espower-loader -t 60000 main.test.js --exit
 
+      - name: Community monitor regression
+        run: pnpm test:community
+
       - name: Docs format check
         run: pnpm docs:check

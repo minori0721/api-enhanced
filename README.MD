@@ -49,6 +49,7 @@ Vercel 的读写请求共用一个函数入口，不启用整函数的断连终�
 ```sh
 pnpm lint
 pnpm docs:check
+pnpm test:community
 pnpm exec mocha -r intelli-espower-loader -t 60000 main.test.js --exit
 ```
 
@@ -58,7 +59,17 @@ CI 运行离线检查。完整的 `pnpm test` 还会访问真实服务，按需�
 
 - 第三方运行代码见 [vendor/unblockmusic-utils](vendor/unblockmusic-utils/UPSTREAM.md)。模块文件名构成 Aurora 日检目录。增删模块时同步更新 [按需加载清单](vendor/unblockmusic-utils/src/providers.js)，清单顺序决定自动匹配顺序。检查 Docker、Vercel 和 npm 包的文件清单，以及普通播放与匹配接口。
 - 使用 [MFC](https://github.com/MFC-Creations/NeteaseCloudMusicApi) 作差异参考，逐项验证后引入。当前保留原游客身份、请求与音源选择策略。Zstd 兼容逻辑参考其 `b016304d`，仅在解码遇到意外 EOF 时补结束块后重试。
-- Aurora 仓库运行公开 API 日检和社区周报。部署前查看对应提交的 CI 和预览结果；版本发布由维护者决定，回退时选择上次验证过的部署及其锁文件。
+- Aurora 仓库负责公开 API 日检和音源检测、本仓库负责社区周报。部署前查看对应提交的 CI 和预览结果；版本发布由维护者决定，回退时选择上次验证过的部署及其锁文件。
+
+### API 社区监控
+
+[`api-community.yml`](.github/workflows/api-community.yml) 在本仓库默认分支运行（每周一北京时间 11:37 或手动）。用内置 `GITHUB_TOKEN` 比较 MFC 主分支、正式版、两个 npm 包版本以及默认分支锁文件中六个关键依赖的 GitHub 中危及以上公告。按 Aurora 使用的接口、公共逻辑和依赖分类。只更新本仓库内原有的机器人提醒，不自动合并代码。运行 `node scripts/api-community.mjs` 仅对比初始基线，不写 Issue。
+
+首次切换：开启本仓库 Issues，先停用播放器的旧工作流并确认没有排队或运行中的旧任务，再把 Aurora-player #4 原帖转移到本仓库（不要复制或另建）。确认机器人作者、正文标记和待复核内容完整后，启用本工作流并手动运行一次。切换期间不要重跑播放器的历史周报。若须回退，先停新任务、等它结束，再将原帖转回并恢复旧流程。两边不要同时运行。
+
+工作流不依赖转移后的编号。找不到唯一的机器人标记或进度损坏时会失败，不新建提醒。首次从原帖隐藏状态接续。无关提交只推进 `api-community-cursor` 附件（保留 30 天），附件缺失或过期时从原帖重查。某一项查询失败则保留对应进度，其他成功项仍可汇总。写入失败不提交新进度。
+
+社区变更保留到人工关闭；新发现会重新打开原帖。仅纯依赖告警全部解除、各检查完整、两轮锁文件与公告复核一致且原帖无人跟进时自动关闭。已撤回公告不计入；查询截断、第二轮不一致或检查期间人工编辑不会触发自动关闭。
 
 ## 主要功能特性
 

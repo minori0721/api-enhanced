@@ -101,6 +101,71 @@ describe('Aurora offline contracts', () => {
     )
   })
 
+  it('encodes one WEAPI form per Aurora endpoint without network access', async () => {
+    const axios = require('axios').default
+    const request = require('./util/request')
+    const original = axios.defaults.adapter
+    const endpoints = [
+      'album',
+      'album_detail_dynamic',
+      'album_sub',
+      'artist_album',
+      'artist_mv',
+      'artist_sub',
+      'artist_top_song',
+      'artists',
+      'cloud_match',
+      'cloud_upload_token',
+      'login_cellphone',
+      'login_status',
+      'song_detail',
+      'user_cloud',
+      'user_cloud_detail',
+      'user_detail',
+      'user_playlist',
+      'vip_info',
+    ]
+    const query = {
+      id: '7',
+      ids: '7,8',
+      uid: 1,
+      sid: 7,
+      asid: 8,
+      t: 1,
+      filename: 'test.mp3',
+      fileSize: 123,
+      md5: '0'.repeat(32),
+      phone: '00000000000',
+      captcha: '000000',
+      cookie: { os: 'pc' },
+    }
+    const forms = []
+    try {
+      axios.defaults.adapter = async ({ url, data }) => {
+        const { pathname } = new URL(url)
+        if (pathname.startsWith('/weapi/'))
+          forms.push(new URLSearchParams(data))
+        // The cloud upload module also checks the file and discovers the upload host.
+        const body = { code: 200 }
+        if (pathname.endsWith('/token/alloc'))
+          body.result = { objectKey: 'test' }
+        if (pathname === '/lbs') body.upload = ['https://test.invalid']
+        return { status: 200, headers: {}, data: body }
+      }
+      for (const name of endpoints) {
+        forms.length = 0
+        const handler = require('./module/' + name)
+        const result = await handler({ ...query }, request)
+        assert.strictEqual(result.status, 200, name)
+        assert.strictEqual(forms.length, 1, name)
+        assert.match(forms[0].get('encSecKey'), /^[0-9a-f]{256}$/, name)
+        assert.match(forms[0].get('params'), /^[A-Za-z0-9+/]+=*$/, name)
+      }
+    } finally {
+      axios.defaults.adapter = original
+    }
+  })
+
   it('keeps login and VIP response contracts', async () => {
     const body = { code: 200, profile: { userId: 42 } }
     const result = await require('./module/login_status')({}, async () => ({
